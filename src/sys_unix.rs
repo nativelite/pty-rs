@@ -4,6 +4,7 @@
 //! controlling terminal in `pre_exec` (`setsid` + `TIOCSCTTY`). Timeouts
 //! use `poll` on the master, resize is `ioctl(TIOCSWINSZ)`.
 
+use std::ffi::{c_char, c_int, c_void};
 use std::io;
 use std::os::fd::FromRawFd;
 use std::os::unix::process::CommandExt;
@@ -56,10 +57,12 @@ extern "C" {
     fn posix_openpt(flags: i32) -> i32;
     fn grantpt(fd: i32) -> i32;
     fn unlockpt(fd: i32) -> i32;
-    fn open(path: *const u8, flags: i32) -> i32;
+    // `open` is variadic in C (the mode follows when O_CREAT is set). Rust 1.100 rejects a
+    // fixed-arity declaration of it outright (invalid_runtime_symbol_definitions).
+    fn open(path: *const c_char, flags: c_int, ...) -> c_int;
     fn close(fd: i32) -> i32;
-    fn read(fd: i32, buf: *mut u8, count: usize) -> isize;
-    fn write(fd: i32, buf: *const u8, count: usize) -> isize;
+    fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
+    fn write(fd: c_int, buf: *const c_void, count: usize) -> isize;
     fn poll(fds: *mut PollFd, nfds: Nfds, timeout_ms: i32) -> i32;
     fn ioctl(fd: i32, request: u64, ...) -> i32;
     // Variadic, exactly as C declares it. As a plain `(i32, i32, i32)` the
@@ -151,7 +154,7 @@ impl Reader {
             if n == 0 || fds.revents & (POLLIN | POLLHUP) == 0 {
                 continue;
             }
-            let got = unsafe { read(self.fd, buf.as_mut_ptr(), buf.len()) };
+            let got = unsafe { read(self.fd, buf.as_mut_ptr().cast::<c_void>(), buf.len()) };
             if got < 0 {
                 let e = io::Error::last_os_error();
                 if e.kind() == io::ErrorKind::Interrupted {
@@ -225,7 +228,12 @@ impl Sys {
         // in which this descriptor is inheritable, and `std` clears the flag on
         // 0/1/2 when it dup2s them into the child, so the child keeps its stdio
         // and loses only this spare.
-        let slave = unsafe { open(path.as_ptr(), O_RDWR | O_NOCTTY | O_CLOEXEC) };
+        let slave = unsafe {
+            open(
+                path.as_ptr().cast::<c_char>(),
+                O_RDWR | O_NOCTTY | O_CLOEXEC,
+            )
+        };
         if slave < 0 {
             return cleanup(io::Error::last_os_error());
         }
@@ -312,7 +320,7 @@ impl Sys {
         if fds.revents & (POLLIN | POLLHUP) == 0 {
             return Ok(None);
         }
-        let got = unsafe { read(self.master, buf.as_mut_ptr(), buf.len()) };
+        let got = unsafe { read(self.master, buf.as_mut_ptr().cast::<c_void>(), buf.len()) };
         if got < 0 {
             let e = io::Error::last_os_error();
             // EIO from a pty master means the slave side is gone: EOF.
@@ -338,7 +346,7 @@ impl Sys {
     }
 
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let n = unsafe { write(self.master, bytes.as_ptr(), bytes.len()) };
+        let n = unsafe { write(self.master, bytes.as_ptr().cast::<c_void>(), bytes.len()) };
         if n < 0 {
             return Err(io::Error::last_os_error());
         }
