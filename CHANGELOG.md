@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Unix: builds on Rust 1.100.** `open`, `read` and `write` are declared as C
+  declares them (`c_char`/`c_void` pointers, a variadic `open`); Rust 1.100
+  refuses a fixed-arity `open` (`invalid_runtime_symbol_definitions`). A
+  path-dependency build failed; crates.io installs passed only because cargo
+  caps dependency lints. No behaviour change.
+
 ### Changed
 - **A pty falls back to the system's console host** when the library set with
   `use_conpty_library` cannot create its console (for example, its
