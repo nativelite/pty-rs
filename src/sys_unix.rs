@@ -79,6 +79,20 @@ extern "C" {
     fn ptsname(fd: i32) -> *const u8;
 }
 
+/// Set the terminal size on a pty master (`ioctl(TIOCSWINSZ)`).
+fn set_size(master: i32, rows: u16, cols: u16) -> io::Result<()> {
+    let ws = WinSize {
+        ws_row: rows,
+        ws_col: cols,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    if unsafe { ioctl(master, TIOCSWINSZ, &ws as *const WinSize) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 fn slave_path(master: i32) -> io::Result<Vec<u8>> {
     #[cfg(target_os = "linux")]
     {
@@ -220,6 +234,12 @@ impl Sys {
         if unsafe { fcntl(master, F_SETFD, FD_CLOEXEC) } != 0 {
             return cleanup(io::Error::last_os_error());
         }
+        // Sized before the child exists. Sized after the spawn, a child that
+        // asked at once (as a terminal UI does to lay out its first frame)
+        // could read 0x0, and whether it did was a race with this thread.
+        if let Err(e) = set_size(master, rows, cols) {
+            return cleanup(e);
+        }
         let path = match slave_path(master) {
             Ok(p) => p,
             Err(e) => return cleanup(e),
@@ -237,7 +257,7 @@ impl Sys {
         if slave < 0 {
             return cleanup(io::Error::last_os_error());
         }
-        let mut sys = Sys {
+        let sys = Sys {
             master,
             alive: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
             // placeholder replaced below; construct after fds are ready
@@ -295,7 +315,6 @@ impl Sys {
                 }
             },
         };
-        sys.resize(rows, cols)?;
         Ok(sys)
     }
 
@@ -354,16 +373,7 @@ impl Sys {
     }
 
     pub fn resize(&mut self, rows: u16, cols: u16) -> io::Result<()> {
-        let ws = WinSize {
-            ws_row: rows,
-            ws_col: cols,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
-        if unsafe { ioctl(self.master, TIOCSWINSZ, &ws as *const WinSize) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
+        set_size(self.master, rows, cols)
     }
 
     pub fn wait(&mut self) -> io::Result<i32> {

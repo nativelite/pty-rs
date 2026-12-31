@@ -233,6 +233,27 @@ fn resize_succeeds_and_child_sees_a_terminal() {
     p.wait().unwrap();
 }
 
+/// The size is the terminal's before the child runs: its very first look sees
+/// it. Set after the spawn, a child that asked at once could read 0x0 (and
+/// one that lays out its screen from it, like atrium, fell over), depending
+/// on which thread ran first. Asked repeatedly, so a race shows up here.
+#[cfg(unix)]
+#[test]
+fn a_child_sees_its_size_from_its_first_instruction() {
+    for _ in 0..20 {
+        let (cmd, args) = shell("stty size");
+        let argrefs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let mut p = pty::Pty::spawn(cmd, &argrefs, 37, 113).unwrap();
+        let out = read_until(&mut p, b"37 113", Duration::from_secs(10));
+        assert!(
+            windows_contains(&out, b"37 113"),
+            "output: {:?}",
+            String::from_utf8_lossy(&out)
+        );
+        p.wait().unwrap();
+    }
+}
+
 #[test]
 fn output_written_before_exit_is_drainable_afterwards() {
     // The terminal buffers: output written before the child exited must
