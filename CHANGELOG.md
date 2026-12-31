@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Unix: a child sees its size from the start.** The pty is sized before
+  the child is spawned, not just after. A child that asked for its size at
+  once (a terminal UI laying out its first frame) could read 0x0 when it
+  won the race with the spawning thread, which a loaded test suite made
+  likely.
 - **Unix: builds on Rust 1.100.** `open`, `read` and `write` are declared as C
   declares them (`c_char`/`c_void` pointers, a variadic `open`); Rust 1.100
   refuses a fixed-arity `open` (`invalid_runtime_symbol_definitions`). A
